@@ -1,17 +1,74 @@
 import enum
 import random
+import time as pytime
 from datetime import date, datetime, time, timedelta
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, create_engine, func, select
+from sqlalchemy import CheckConstraint, ForeignKey, Index, create_engine, event, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from config import settings
 
+T = TypeVar("T")
+
 DATABASE_URL = settings.database_url
-connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+is_sqlite = DATABASE_URL.startswith("sqlite")
+
+connect_args = (
+    {
+        "check_same_thread": False,
+        "timeout": 30.0,
+    }
+    if is_sqlite
+    else {}
+)
+
+engine = create_engine(
+    DATABASE_URL,
+    connect_args=connect_args,
+    pool_pre_ping=True,
+)
+
+
+if is_sqlite:
+    @event.listens_for(engine, "connect")
+    def _configure_sqlite_connection(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL;")
+            cursor.execute("PRAGMA synchronous=FULL;")
+            cursor.execute("PRAGMA foreign_keys=ON;")
+            cursor.execute("PRAGMA busy_timeout=30000;")
+        finally:
+            cursor.close()
+
+
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def run_with_db_retry(
+    operation: Callable[[], T],
+    *,
+    on_retry: Optional[Callable[[], None]] = None,
+    max_attempts: int = 4,
+    base_delay: float = 0.05,
+) -> T:
+    """Retry transient DB lock/busy/crash errors with short exponential backoff."""
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return operation()
+        except OperationalError:
+            if on_retry is not None:
+                try:
+                    on_retry()
+                except Exception:
+                    pass
+            if attempt >= max_attempts:
+                raise
+            pytime.sleep(base_delay * (2 ** (attempt - 1)) + random.uniform(0, 0.02))
 
 
 class BookingStatus(str, enum.Enum):
@@ -73,8 +130,6 @@ class Passenger(Base):
     booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"))
     name: Mapped[str]
     age: Mapped[Optional[int]] = mapped_column(default=None)
-
-
 
 
 class Payment(Base):
@@ -149,26 +204,30 @@ def seed(days: Optional[int] = None) -> int:
     """Make sure sample flights exist for the next `days` days. Safe to call on every start:
     it only adds the missing days, so the site never runs out of flights. Returns rows added."""
     days = days or settings.seed_days
-    with SessionLocal() as db:
-        last = db.scalar(select(func.max(Flight.departure)))
-        first_day = 0 if last is None else max((last.date() - date.today()).days + 1, 0)
-        if first_day >= days:
-            return 0
-        rnd = random.Random(first_day)
-        count = db.scalar(select(func.count(Flight.id))) or 0
-        rows, n = [], count
-        for o, d, base, mins in ROUTES:
-            for a, b in ((o, d), (d, o)):
-                for day in range(first_day, days):
-                    for i, (h, m, mult) in enumerate(SLOTS):
-                        n += 1
-                        name, code = AIRLINES[(n + i) % 3]
-                        dep = datetime.combine(date.today() + timedelta(days=day), time(h, m))
-                        price = round(base * mult * rnd.uniform(0.92, 1.08) / 50) * 50
-                        rows.append(Flight(
-                            flight_no=f"{code}{100 + n % 900}", airline=name, origin=a,
-                            destination=b, departure=dep, arrival=dep + timedelta(minutes=mins),
-                            price=price, seats=rnd.randint(8, 60)))
-        db.add_all(rows)
-        db.commit()
-        return len(rows)
+
+    def _do_seed() -> int:
+        with SessionLocal() as db:
+            last = db.scalar(select(func.max(Flight.departure)))
+            first_day = 0 if last is None else max((last.date() - date.today()).days + 1, 0)
+            if first_day >= days:
+                return 0
+            rnd = random.Random(first_day)
+            count = db.scalar(select(func.count(Flight.id))) or 0
+            rows, n = [], count
+            for o, d, base, mins in ROUTES:
+                for a, b in ((o, d), (d, o)):
+                    for day in range(first_day, days):
+                        for i, (h, m, mult) in enumerate(SLOTS):
+                            n += 1
+                            name, code = AIRLINES[(n + i) % 3]
+                            dep = datetime.combine(date.today() + timedelta(days=day), time(h, m))
+                            price = round(base * mult * rnd.uniform(0.92, 1.08) / 50) * 50
+                            rows.append(Flight(
+                                flight_no=f"{code}{100 + n % 900}", airline=name, origin=a,
+                                destination=b, departure=dep, arrival=dep + timedelta(minutes=mins),
+                                price=price, seats=rnd.randint(8, 60)))
+            db.add_all(rows)
+            db.commit()
+            return len(rows)
+
+    return run_with_db_retry(_do_seed)

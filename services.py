@@ -4,11 +4,11 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from config import settings
-from db import Booking, BookingStatus, Customer, Flight, Passenger
+from db import Booking, BookingStatus, Customer, Flight, Passenger, run_with_db_retry
 
 log = logging.getLogger("skyassist.services")
 
@@ -93,37 +93,78 @@ def check_bookable(db: Session, flight_id: int, n: int) -> Flight:
 
 
 def create_booking(db: Session, flight_id: int, name: str, email: str, phone: str,
-                   passengers: list[dict]) -> dict:
-    passengers = _clean_passengers(passengers)
-    f = check_bookable(db, flight_id, len(passengers))
-    email = normalize_email(email)
-    try:
-        cust = db.query(Customer).filter_by(email=email).first()
-        if cust is None:
-            cust = Customer(name=name.strip(), email=email, phone=phone or "")
-            db.add(cust)
-            db.flush()
-        elif phone and not cust.phone:
-            cust.phone = phone   # only fill a blank; never overwrite an existing customer's details
+                   passengers: list[dict], idempotency_key: Optional[str] = None) -> dict:
+    cleaned_passengers = _clean_passengers(passengers)
+    seat_count = len(cleaned_passengers)
+    clean_name = name.strip()
+    clean_email = normalize_email(email)
+    clean_phone = phone or ""
 
-        # Atomic seat reservation: two people booking the last seat at once cannot both succeed.
-        res = db.execute(update(Flight)
-                         .where(Flight.id == f.id, Flight.seats >= len(passengers))
-                         .values(seats=Flight.seats - len(passengers)))
-        if res.rowcount != 1:
-            db.rollback()
-            raise BookingError("Those seats were just taken. Please search again.", 409)
+    if idempotency_key:
+        existing = db.query(Booking).filter_by(idempotency_key=idempotency_key).first()
+        if existing is not None:
+            return booking_dict(existing)
 
-        b = Booking(flight_id=f.id, customer_id=cust.id, num_seats=len(passengers),
-                    total_price=round(f.price * len(passengers), 2))
-        b.passengers = [Passenger(**p) for p in passengers]
-        db.add(b)
-        db.commit()
-    except IntegrityError:
+    def _attempt_booking() -> Booking:
         db.rollback()
-        raise BookingError("Could not save the booking. Please try again.", 409)
-    db.refresh(f)
-    log.info("booking created id=%s flight=%s seats=%s", b.id, f.flight_no, b.num_seats)
+        f = check_bookable(db, flight_id, seat_count)
+        try:
+            cust = db.query(Customer).filter_by(email=clean_email).first()
+            if cust is None:
+                cust = Customer(name=clean_name, email=clean_email, phone=clean_phone)
+                db.add(cust)
+                db.flush()
+            elif clean_phone and not cust.phone:
+                cust.phone = clean_phone
+
+            # Atomic seat reservation: two concurrent requests cannot both decrement the last seats.
+            res = db.execute(
+                update(Flight)
+                .where(Flight.id == f.id, Flight.seats >= seat_count)
+                .values(seats=Flight.seats - seat_count)
+            )
+            if res.rowcount != 1:
+                db.rollback()
+                raise BookingError("Those seats were just taken. Please search again.", 409)
+
+            b = Booking(
+                flight_id=f.id,
+                customer_id=cust.id,
+                num_seats=seat_count,
+                total_price=round(f.price * seat_count, 2),
+                idempotency_key=idempotency_key,
+            )
+            b.passengers = [Passenger(**p) for p in cleaned_passengers]
+            db.add(b)
+            db.commit()
+            db.refresh(b)
+            db.refresh(f)
+            return b
+        except IntegrityError:
+            db.rollback()
+            if idempotency_key:
+                existing_after_race = db.query(Booking).filter_by(idempotency_key=idempotency_key).first()
+                if existing_after_race is not None:
+                    return existing_after_race
+            raise BookingError("Could not save the booking. Please try again.", 409)
+        except OperationalError:
+            db.rollback()
+            raise
+        except Exception:
+            db.rollback()
+            raise
+
+    try:
+        b = run_with_db_retry(_attempt_booking, on_retry=db.rollback)
+    except OperationalError as exc:
+        db.rollback()
+        log.error("database runtime error during booking flight_id=%s: %s", flight_id, exc)
+        raise BookingError(
+            "Database encountered a temporary issue while booking. No seats were lost; please retry.",
+            503,
+        )
+
+    log.info("booking created id=%s flight=%s seats=%s", b.id, b.flight.flight_no, b.num_seats)
     return booking_dict(b)
 
 
@@ -167,15 +208,38 @@ def cancel_booking(db: Session, booking_id: int, email: str) -> dict:
     if b.flight.departure <= datetime.now():
         raise BookingError("This flight has already departed and cannot be cancelled")
     quote = refund_quote(b)
-    # Only one request can flip CONFIRMED -> CANCELLED, so seats are never released twice.
-    res = db.execute(update(Booking)
-                     .where(Booking.id == b.id, Booking.status == BookingStatus.CONFIRMED.value)
-                     .values(status=BookingStatus.CANCELLED.value))
-    if res.rowcount != 1:
+
+    def _do_cancel() -> None:
         db.rollback()
-        raise BookingError("Booking is already cancelled")
-    db.execute(update(Flight).where(Flight.id == b.flight_id).values(seats=Flight.seats + b.num_seats))
-    db.commit()
+        try:
+            res = db.execute(
+                update(Booking)
+                .where(Booking.id == b.id, Booking.status == BookingStatus.CONFIRMED.value)
+                .values(status=BookingStatus.CANCELLED.value)
+            )
+            if res.rowcount != 1:
+                db.rollback()
+                raise BookingError("Booking is already cancelled")
+            db.execute(
+                update(Flight)
+                .where(Flight.id == b.flight_id)
+                .values(seats=Flight.seats + b.num_seats)
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+    try:
+        run_with_db_retry(_do_cancel, on_retry=db.rollback)
+    except OperationalError as exc:
+        db.rollback()
+        log.error("database runtime error during cancellation booking_id=%s: %s", booking_id, exc)
+        raise BookingError(
+            "Database encountered a temporary issue during cancellation. Please retry.",
+            503,
+        )
+
     db.refresh(b)
     db.refresh(b.flight)
     log.info("booking cancelled id=%s refund=%s", b.id, quote["refund"])
@@ -188,9 +252,28 @@ def update_passengers(db: Session, booking_id: int, email: str, passengers: list
         raise BookingError("Only confirmed bookings can be updated")
     if b.flight.departure <= datetime.now():
         raise BookingError("This flight has already departed")
-    passengers = _clean_passengers(passengers)
-    if len(passengers) != b.num_seats:
+    cleaned = _clean_passengers(passengers)
+    if len(cleaned) != b.num_seats:
         raise BookingError(f"This booking has {b.num_seats} passenger(s); the count cannot change")
-    b.passengers = [Passenger(**p) for p in passengers]
-    db.commit()
+
+    def _do_update() -> None:
+        db.rollback()
+        try:
+            b.passengers = [Passenger(**p) for p in cleaned]
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+    try:
+        run_with_db_retry(_do_update, on_retry=db.rollback)
+    except OperationalError as exc:
+        db.rollback()
+        log.error("database runtime error updating passengers booking_id=%s: %s", booking_id, exc)
+        raise BookingError(
+            "Database encountered a temporary issue while updating passengers. Please retry.",
+            503,
+        )
+
+    db.refresh(b)
     return booking_dict(b)
