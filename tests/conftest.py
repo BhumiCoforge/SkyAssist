@@ -7,6 +7,10 @@ _tmp = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["ADMIN_API_KEY"] = "test-admin-key"
 os.environ["ANTHROPIC_API_KEY"] = "test-not-a-real-key"
+os.environ["PAYMENT_PROVIDER"] = "demo"
+os.environ["INTENT_ROUTING_ENABLED"] = "false"      # most tests drive the agent directly; test_intent.py turns it on
+os.environ["RATE_LIMIT_CHAT_PER_MIN"] = "0"
+os.environ["RATE_LIMIT_BOOKING_PER_MIN"] = "0"
 
 import pytest  # noqa: E402
 
@@ -42,3 +46,9 @@ def flight(db):
 
 
 PAX = [dict(name="Asha Rao", age=30)]
+
+@pytest.fixture
+def client_demo():
+    from fastapi.testclient import TestClient
+    from main import app
+    return TestClient(app)

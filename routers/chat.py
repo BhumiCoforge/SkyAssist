@@ -5,13 +5,14 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 
 from deps import require_admin
+from ratelimit import limit_chat
 from schemas import AskIn, ChatIn, SessionIn
 
 log = logging.getLogger("skyassist.chat")
 router = APIRouter(tags=["AI assistant"])
 
 
-@router.post("/chat")
+@router.post("/chat", dependencies=[Depends(limit_chat)])
 def chat_endpoint(body: ChatIn):
     from agent import chat
 
@@ -36,7 +37,7 @@ def chat_decline(pid: str, body: SessionIn):
     return decline(pid, body.session_id)
 
 
-@router.post("/rag/ask")
+@router.post("/rag/ask", dependencies=[Depends(limit_chat)])
 def rag_ask(body: AskIn):
     """Plain policy Q&A (retriever + LCEL chain), without the booking agent."""
     from rag import answer_policy

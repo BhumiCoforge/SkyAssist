@@ -205,3 +205,13 @@ def test_gateway_order_creation_failure_releases_reserved_seats(flight, monkeypa
     with SessionLocal() as db:
         assert db.get(Flight, flight.id).seats == flight.seats
         assert db.query(Booking).filter_by(flight_id=flight.id).first().status == "CANCELLED"
+
+
+def test_demo_payment_is_disabled_unless_explicitly_enabled(flight, monkeypatch):
+    order = client.post("/bookings", json=body(flight.id)).json()      # created while provider=demo (test env)
+    monkeypatch.setattr(settings, "payment_provider", "razorpay")
+    r = client.post(f"/bookings/{order['booking_id']}/payment/demo", json=dict(
+        email="asha@example.com", payment_order_id=order["payment_order_id"], outcome="success"))
+    assert r.status_code == 403
+    from config import Settings
+    assert Settings(_env_file=None, payment_provider=Settings.model_fields["payment_provider"].default).payment_provider == "razorpay"

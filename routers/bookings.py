@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 import services as svc
 import payments as pay
 from db import get_db
+from ratelimit import limit_booking
 from schemas import BookingIn, BookingOut, CancelOut, PassengersUpdate, RefundQuote, PaymentVerifyIn, PaymentFailureIn, DemoPaymentIn
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/bookings", tags=["Bookings"])
 Email = Query(..., min_length=5, max_length=120, description="Email used when booking")
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(limit_booking)])
 def create_booking(body: BookingIn, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
     c = body.customer
     return pay.create_booking_order(body.flight_id, c.model_dump(),

@@ -25,6 +25,23 @@ CITY_ALIASES = {
 }
 
 
+# Policy (docs/refunds.md): name corrections of up to 3 characters are free until 24 hours before
+# departure; full name changes are not allowed.
+NAME_FIX_MAX_EDITS = 3
+NAME_FIX_CUTOFF_HOURS = 24
+
+
+def edit_distance(a: str, b: str) -> int:
+    """Number of single-character insertions, deletions or replacements to turn a into b."""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
 class BookingError(Exception):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
@@ -255,6 +272,16 @@ def update_passengers(db: Session, booking_id: int, email: str, passengers: list
     cleaned = _clean_passengers(passengers)
     if len(cleaned) != b.num_seats:
         raise BookingError(f"This booking has {b.num_seats} passenger(s); the count cannot change")
+    hours_left = (b.flight.departure - datetime.now()).total_seconds() / 3600
+    if hours_left < NAME_FIX_CUTOFF_HOURS:
+        raise BookingError(f"Passenger details can only be changed until {NAME_FIX_CUTOFF_HOURS} hours "
+                           "before departure")
+    current = [p.name for p in sorted(b.passengers, key=lambda p: p.id)]
+    for old, new in zip(current, cleaned):
+        if edit_distance(old.casefold(), new["name"].casefold()) > NAME_FIX_MAX_EDITS:
+            raise BookingError(
+                f"Full name changes are not allowed. '{old}' can only be corrected by up to "
+                f"{NAME_FIX_MAX_EDITS} characters.")
 
     def _do_update() -> None:
         db.rollback()

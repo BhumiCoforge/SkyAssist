@@ -6,3 +6,5 @@ __pycache__/
 *.db
 faiss_index/
 .DS_Store
+*.db-wal
+*.db-shm

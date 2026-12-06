@@ -58,8 +58,9 @@ def test_booking_needs_confirmation_then_creates_booking(db, llm):
     assert agent.confirm(pid, S2)["ok"] is False              # another session cannot confirm it
     assert db.query(Booking).count() == 0
     out = agent.confirm(pid, S1)
-    assert out["ok"] and "Booking confirmed" in out["message"]
-    assert db.query(Booking).count() == 1
+    assert out["ok"] and "Seats held" in out["message"]
+    assert out["payment"]["booking_status"] == "PENDING_PAYMENT"    # frontend opens checkout with this
+    assert db.query(Booking).one().status == "PENDING_PAYMENT"      # NOT confirmed until paid
     assert agent.confirm(pid, S1)["ok"] is False              # cannot be confirmed twice
     assert db.query(Booking).count() == 1
 
@@ -150,3 +151,39 @@ def test_history_trimming_never_starts_on_a_tool_result(db, monkeypatch):
     trimmed = agent.for_model(msgs)
     assert 0 < len(trimmed) < len(msgs)
     assert isinstance(trimmed[0], HumanMessage)
+
+def test_chat_booking_is_confirmed_only_after_payment(db, llm, client_demo):
+    f = make_flight(db, flight_no="SA101")
+    llm.script = [call("request_booking", dict(flight_id=f.id, passenger_names=["Asha Rao"],
+                                               email="asha@example.com")), AIMessage("Confirm?")]
+    pid = agent.chat(S1, "book")["pending"][0]["id"]
+    order = agent.confirm(pid, S1)["payment"]
+    paid = client_demo.post(f"/bookings/{order['booking_id']}/payment/demo", json=dict(
+        email="asha@example.com", payment_order_id=order["payment_order_id"], outcome="success"))
+    assert paid.json()["booking"]["status"] == "CONFIRMED"
+
+
+def test_chat_cancellation_issues_the_refund(db, llm, client_demo):
+    from db import Refund
+    f = make_flight(db, flight_no="SA101")
+    order = client_demo.post("/bookings", json=dict(flight_id=f.id,
+            customer=dict(name="Asha Rao", email="asha@example.com", phone=""),
+            passengers=[dict(name="Asha Rao")])).json()
+    client_demo.post(f"/bookings/{order['booking_id']}/payment/demo", json=dict(
+        email="asha@example.com", payment_order_id=order["payment_order_id"], outcome="success"))
+    llm.script = [call("request_cancellation", dict(booking_id=order["booking_id"], email="asha@example.com")),
+                  AIMessage("Confirm?")]
+    pid = agent.chat(S1, "cancel")["pending"][0]["id"]
+    out = agent.confirm(pid, S1)
+    assert out["ok"] and "PROCESSED" in out["message"]
+    assert db.query(Refund).count() == 1                      # money actually moves, not just a promise
+
+
+def test_cannot_queue_cancellation_of_unpaid_booking(db, llm, client_demo):
+    f = make_flight(db, flight_no="SA101")
+    order = client_demo.post("/bookings", json=dict(flight_id=f.id,
+            customer=dict(name="Asha Rao", email="asha@example.com", phone=""),
+            passengers=[dict(name="Asha Rao")])).json()       # still PENDING_PAYMENT
+    llm.script = [call("request_cancellation", dict(booking_id=order["booking_id"], email="asha@example.com")),
+                  AIMessage("ok")]
+    assert agent.chat(S1, "cancel")["pending"] == []

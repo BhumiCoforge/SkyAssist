@@ -93,8 +93,29 @@ def test_update_passengers_keeps_count(db, flight):
     b = book(db, flight, n=2)
     with pytest.raises(svc.BookingError, match="count cannot change"):
         svc.update_passengers(db, b["id"], "asha@example.com", [dict(name="Only One")])
-    out = svc.update_passengers(db, b["id"], "asha@example.com", [dict(name="New One"), dict(name="New Two")])
-    assert [p["name"] for p in out["passengers"]] == ["New One", "New Two"]
+
+
+def test_name_correction_allowed_but_full_name_change_is_not(db, flight):
+    b = book(db, flight, n=1)                                   # passenger "P0 Name"
+    ok = svc.update_passengers(db, b["id"], "asha@example.com", [dict(name="P0 Nome", age=31)])
+    assert ok["passengers"][0]["name"] == "P0 Nome"          # 1-character typo fix is free
+    with pytest.raises(svc.BookingError, match="Full name changes are not allowed"):
+        svc.update_passengers(db, b["id"], "asha@example.com", [dict(name="Totally Different")])
+
+
+def test_name_correction_closes_24h_before_departure(db):
+    from tests.conftest import make_flight
+    f = make_flight(db, hours_ahead=10, flight_no="SA777")
+    b = book(db, f, n=1)
+    with pytest.raises(svc.BookingError, match="24 hours before departure"):
+        svc.update_passengers(db, b["id"], "asha@example.com", [dict(name="P0 Nome")])
+
+
+def test_edit_distance():
+    assert svc.edit_distance("asha", "asha") == 0
+    assert svc.edit_distance("asha", "ashe") == 1
+    assert svc.edit_distance("kitten", "sitting") == 3
+    assert svc.edit_distance("", "abc") == 3
 
 
 def test_city_aliases_in_search(db):

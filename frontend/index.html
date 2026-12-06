@@ -148,7 +148,8 @@ details.srcrest .srcitem{opacity:.75}
 </section>
 </main>
 
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>\n<script>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const inr = n => "₹" + Number(n).toLocaleString("en-IN");
@@ -254,8 +255,8 @@ function showDemoCheckout(order, chatMode=false) {
     modal.innerHTML = `
       <div style="background:var(--card,#fff);color:var(--text,#222);border-radius:18px;padding:24px;width:min(420px,100%);box-shadow:0 20px 60px rgba(0,0,0,.3);">
         <h2 style="margin:0 0 8px;">SkyAssist Demo Checkout</h2>
-        <p style="margin:0 0 6px;opacity:.8;">Test payment ? no real money will be charged.</p>
-        <p style="font-size:26px;font-weight:700;margin:18px 0;">?${Number(order.amount).toLocaleString("en-IN")}</p>
+        <p style="margin:0 0 6px;opacity:.8;">Test payment - no real money will be charged.</p>
+        <p style="font-size:26px;font-weight:700;margin:18px 0;">₹${Number(order.amount).toLocaleString("en-IN")}</p>
         <p style="font-size:13px;opacity:.7;">Booking #${order.booking_id}</p>
         <div style="display:grid;gap:10px;margin-top:20px;">
           <button id="demo-pay-success" style="padding:13px;border:0;border-radius:10px;background:#16803c;color:white;font-weight:700;cursor:pointer;">Simulate Successful Payment</button>
@@ -360,7 +361,7 @@ function bookingHTML(b) {
 function renderBooking(b, fresh) {
   $("cbox").innerHTML = `<div class="card"><div class="center"><div class="big">✅</div><h2>Booking confirmed!</h2>
     <p class="mute">Keep your booking ID <b>#${b.id}</b> and your email <b>${esc(b.customer.email)}</b> to manage it later.</p></div>${bookingHTML(b)}
-    <div class="row"><button onclick="loadBooking(${b.id}, '${esc(b.customer.email)}')">Manage booking</button><button class="ghost" onclick="show('home')">Home</button></div></div>`;
+    <div class="row"><button data-id="${b.id}" data-email="${esc(b.customer.email)}" onclick="loadBooking(Number(this.dataset.id), this.dataset.email)">Manage booking</button><button class="ghost" onclick="show('home')">Home</button></div></div>`;
   show("confirm");
 }
 

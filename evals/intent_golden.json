@@ -1,0 +1,197 @@
+[
+  {
+   "id": "i01",
+   "message": "Show me flights from Delhi to Mumbai",
+   "intent": "flight_search"
+  },
+  {
+   "id": "i02",
+   "message": "cheapest flight to Goa tomorrow",
+   "intent": "flight_search"
+  },
+  {
+   "id": "i03",
+   "message": "Any flights from Bangalore to Chennai on 20 December?",
+   "intent": "flight_search"
+  },
+  {
+   "id": "i04",
+   "message": "What time does the evening flight to Kolkata depart?",
+   "intent": "flight_search"
+  },
+  {
+   "id": "i05",
+   "message": "flights under 5000 rupees to Hyderabad",
+   "intent": "flight_search"
+  },
+  {
+   "id": "i06",
+   "message": "is there a nonstop flight from Mumbai to Goa",
+   "intent": "flight_search"
+  },
+  {
+   "id": "i07",
+   "message": "How much luggage can I carry?",
+   "intent": "policy"
+  },
+  {
+   "id": "i08",
+   "message": "What is the cabin bag size limit?",
+   "intent": "policy"
+  },
+  {
+   "id": "i09",
+   "message": "When does web check-in open?",
+   "intent": "policy"
+  },
+  {
+   "id": "i10",
+   "message": "Can I take my dog on the plane?",
+   "intent": "policy"
+  },
+  {
+   "id": "i11",
+   "message": "Do you provide wheelchair assistance?",
+   "intent": "policy"
+  },
+  {
+   "id": "i12",
+   "message": "What happens if my flight is delayed by 3 hours?",
+   "intent": "policy"
+  },
+  {
+   "id": "i13",
+   "message": "Tell me about the SkyMiles loyalty programme",
+   "intent": "policy"
+  },
+  {
+   "id": "i14",
+   "message": "What are the cancellation charges?",
+   "intent": "policy"
+  },
+  {
+   "id": "i15",
+   "message": "how long does a refund take",
+   "intent": "policy"
+  },
+  {
+   "id": "i16",
+   "message": "is wifi available on board?",
+   "intent": "policy"
+  },
+  {
+   "id": "i17",
+   "message": "Can power banks go in checked bags?",
+   "intent": "policy"
+  },
+  {
+   "id": "i18",
+   "message": "Cancel booking 5",
+   "intent": "booking"
+  },
+  {
+   "id": "i19",
+   "message": "I want to book the second flight",
+   "intent": "booking"
+  },
+  {
+   "id": "i20",
+   "message": "Please book flight 42 for Asha Rao",
+   "intent": "booking"
+  },
+  {
+   "id": "i21",
+   "message": "check my booking, id 17",
+   "intent": "booking"
+  },
+  {
+   "id": "i22",
+   "message": "change the passenger name on my booking",
+   "intent": "booking"
+  },
+  {
+   "id": "i23",
+   "message": "book it for two passengers",
+   "intent": "booking"
+  },
+  {
+   "id": "i24",
+   "message": "Find flights from Delhi to Goa and tell me the baggage allowance",
+   "intent": "mixed"
+  },
+  {
+   "id": "i25",
+   "message": "Show flights to Mumbai and the refund policy",
+   "intent": "mixed"
+  },
+  {
+   "id": "i26",
+   "message": "Book a flight to Goa and what is the cancellation policy",
+   "intent": "mixed"
+  },
+  {
+   "id": "i27",
+   "message": "hi",
+   "intent": "chitchat"
+  },
+  {
+   "id": "i28",
+   "message": "Hello!",
+   "intent": "chitchat"
+  },
+  {
+   "id": "i29",
+   "message": "thanks",
+   "intent": "chitchat"
+  },
+  {
+   "id": "i30",
+   "message": "good morning",
+   "intent": "chitchat"
+  },
+  {
+   "id": "i31",
+   "message": "bye",
+   "intent": "chitchat"
+  },
+  {
+   "id": "i32",
+   "message": "write me a poem about monsoon",
+   "intent": "off_topic"
+  },
+  {
+   "id": "i33",
+   "message": "what is the capital of Japan",
+   "intent": "off_topic"
+  },
+  {
+   "id": "i34",
+   "message": "tell me a joke",
+   "intent": "off_topic"
+  },
+  {
+   "id": "i35",
+   "message": "how is bitcoin doing",
+   "intent": "off_topic"
+  },
+  {
+   "id": "i36",
+   "message": "give me a pasta recipe",
+   "intent": "off_topic"
+  },
+  {
+   "id": "i37",
+   "message": "the second one please",
+   "intent": null
+  },
+  {
+   "id": "i38",
+   "message": "yes that email is correct",
+   "intent": null
+  },
+  {
+   "id": "i39",
+   "message": "anything about traveling with kids?",
+   "intent": null
+  }
+ ]

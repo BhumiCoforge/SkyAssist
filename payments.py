@@ -325,6 +325,8 @@ def verify_payment(booking_id: int, email: str, order_id: str, payment_id: str, 
 
 def process_demo_payment(booking_id: int, email: str, order_id: str, outcome: str) -> dict:
     """Process a simulated payment locally. Never contacts an external gateway."""
+    if settings.payment_provider.strip().lower() != "demo":
+        raise PaymentError("Demo payments are disabled.", 403)
     with SessionLocal() as db:
         booking = svc.get_owned_booking(db, booking_id, email)
         payment = db.query(Payment).filter_by(
@@ -425,20 +427,24 @@ def record_payment_failure(booking_id: int, email: str, payment_id: str | None =
         return {"ok": True, "payment_status": "FAILED", "booking_status": booking.status}
 
 
-def expire_pending_booking(db, booking: Booking) -> None:
-    if booking.status != BookingStatus.PENDING_PAYMENT.value:
-        return
-    booking.status = BookingStatus.CANCELLED.value
-    db.execute(
-        update(Flight)
-        .where(Flight.id == booking.flight_id)
-        .values(seats=Flight.seats + booking.num_seats)
+def expire_pending_booking(db, booking: Booking) -> bool:
+    """Cancel an unpaid booking and free its seats. The status change is a conditional UPDATE, so if the
+    customer's payment confirmed the booking a moment earlier, nothing happens (no paid booking is ever
+    overwritten with CANCELLED). Returns True only if this call expired it."""
+    claimed = db.execute(
+        update(Booking)
+        .where(Booking.id == booking.id, Booking.status == BookingStatus.PENDING_PAYMENT.value)
+        .values(status=BookingStatus.CANCELLED.value)
     )
-    payments = db.query(Payment).filter_by(booking_id=booking.id).all()
-    for p in payments:
-        if p.status == "CREATED":
-            p.status = "EXPIRED"
+    if claimed.rowcount != 1:
+        db.rollback()
+        return False
+    db.execute(update(Flight).where(Flight.id == booking.flight_id)
+               .values(seats=Flight.seats + booking.num_seats))
+    db.execute(update(Payment).where(Payment.booking_id == booking.id, Payment.status == "CREATED")
+               .values(status="EXPIRED"))
     db.commit()
+    return True
 
 
 def expire_stale_bookings():
@@ -489,7 +495,7 @@ def cancel_paid_booking(booking_id: int, email: str) -> dict:
     try:
         if quote["refund"] > 0:
             refund_result = process_refund(booking_id, email, quote["refund"])
-    except PaymentError:
+    except Exception:     # any failure (gateway, database, crash in our code) puts the booking back
         with SessionLocal() as db:
             db.execute(
                 update(Booking)

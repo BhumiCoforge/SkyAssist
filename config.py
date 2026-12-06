@@ -42,6 +42,18 @@ class Settings(BaseSettings):
     history_max_tokens: int = 6000       # chat memory sent to the model (older turns are trimmed)
     agent_max_steps: int = 6
 
+    # Phase 6: intent routing (turn off to get the plain agent back)
+    intent_routing_enabled: bool = True
+    intent_use_llm: bool = True          # let the LLM classify keyword-free first messages
+
+    # Phase 7: multi-topic messages get a plan and specialist agents (False = one agent does it all)
+    multi_agent_enabled: bool = True
+    planning_use_llm: bool = True        # let the LLM word the plan; the rules plan is the fallback
+
+    # Rate limits per client IP per minute (0 = unlimited)
+    rate_limit_chat_per_min: int = 20
+    rate_limit_booking_per_min: int = 10
+
     # Protects flight create/update/delete and /rag/rebuild. Empty = those endpoints are disabled.
     admin_api_key: str = ""
 
@@ -49,7 +61,7 @@ class Settings(BaseSettings):
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
     payment_order_ttl_minutes: int = 15
-    payment_provider: str = "demo"
+    payment_provider: str = "razorpay"   # "demo" must be switched on explicitly (PAYMENT_PROVIDER=demo)
 
 
 @lru_cache
